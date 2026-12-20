@@ -1,0 +1,28 @@
+info:
+  name: code in text is only text
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{calcUrl}}/operations"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: text
+    data: |-
+      {"type": "upper", "arguments": ["__import__('os').system('id')"]}
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.result
+      operator: eq
+      value: "__IMPORT__('OS').SYSTEM('ID')"
+
+settings:
+  encodeUrl: true

@@ -1,26 +1,49 @@
-# Component test of `calc` in isolation: the service under test and a stub of its dependency `history`.
+# Component test of `calc` in isolation: the service under test and a stub of its dependency `history`, both over HTTPS.
+#   sh scripts/make-secrets.sh   (once)
 #   docker compose -f compose.calc.yaml up --build -d --wait
 name: ase-calc               # its own project: it never touches the normal stack
+
+x-health: &health
+  test: ["CMD", "python", "-c", "import ssl, urllib.request; urllib.request.urlopen('https://localhost:5005/health', timeout=2, context=ssl.create_default_context(cafile='/run/secrets/ca'))"]
+  interval: 5s
+  timeout: 3s
+  retries: 10
+  start_period: 5s
 
 services:
   calc:
     build: ./calc
     environment:
-      HISTORY_URL: http://history:5005
+      HISTORY_URL: https://history:5005
     ports:
       - "127.0.0.1:5001:5005"
+    secrets:
+      - ca
+      - {source: calc_cert, target: cert}
+      - {source: calc_key, target: key}
     depends_on:
       history:
         condition: service_healthy
-    healthcheck: &health
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5005/health', timeout=2)"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-      start_period: 5s
+    healthcheck: *health
 
-  history:                   # the stub answers to the name `history`
+  history:                   # the stub answers to the name `history`, with the certificate of history
     build: ./history-stub
     ports:
       - "127.0.0.1:5002:5005"
+    secrets:
+      - ca
+      - {source: history_cert, target: cert}
+      - {source: history_key, target: key}
     healthcheck: *health
+
+secrets:
+  ca:
+    file: ./secrets/ca-bundle.pem
+  calc_cert:
+    file: ./secrets/calc.crt
+  calc_key:
+    file: ./secrets/calc.key
+  history_cert:
+    file: ./secrets/history.crt
+  history_key:
+    file: ./secrets/history.key

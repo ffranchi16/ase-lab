@@ -1,0 +1,28 @@
+info:
+  name: not a number is rejected
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{calcUrl}}/operations"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: text
+    data: |-
+      {"type": "add", "arguments": [NaN, 1]}
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "400"
+    - expression: res.body.error
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: true

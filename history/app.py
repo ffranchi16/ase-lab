@@ -4,6 +4,7 @@ The optional Redis backend preserves this HTTP API unchanged.
 """
 import os
 from flask import Flask, jsonify, request
+from secure import harden
 
 if os.environ.get("STORAGE_BACKEND", "file") == "redis":
     from redis_storage import load_last, save_last
@@ -11,6 +12,7 @@ else:
     from storage import load_last, save_last
 
 app = Flask(__name__)
+harden(app)
 
 
 def error(code, message, status=400):

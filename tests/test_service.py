@@ -1,18 +1,13 @@
-"""Lab 4 regression tests, now running through the public HTTP Gateway.
+"""Regression tests through the public Gateway, over HTTPS.
 
-Start the stack first; no private endpoints are published. The fixture clears
-history before each test through ``docker compose exec`` (not via a test-only
-HTTP endpoint), so tests are isolated even when the named volume persists.
-WARNING: running these tests deletes the stored last operation in the chosen stack.
+Start the stack first; no private endpoint is published. The fixture clears the stored
+operation through ``docker compose exec`` (not via a test-only HTTP endpoint), so every test is isolated.
+WARNING: running these tests deletes the stored last operation of the chosen stack.
 
+    sh scripts/make-secrets.sh
     docker compose up --build -d --wait
     python -m pip install pytest requests
     python -m pytest -q
-
-For the optional Redis configuration use:
-
-    docker compose -f compose.redis.yaml up --build -d --wait
-    LAB05_COMPOSE_FILE=compose.redis.yaml python -m pytest -q
 """
 import os
 from pathlib import Path
@@ -22,19 +17,14 @@ import pytest
 import requests
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE_URL = os.environ.get("LAB05_BASE_URL", "http://127.0.0.1:5005").rstrip("/")
+BASE_URL = os.environ.get("LAB05_BASE_URL", "https://localhost:5005").rstrip("/")
 COMPOSE_FILE = os.environ.get("LAB05_COMPOSE_FILE", "compose.yaml")
+CA_BUNDLE = os.environ.get("CA_BUNDLE", str(ROOT / "secrets" / "ca-bundle.pem"))  # we verify the gateway: no verify=False
 
-# Run inside history: clear the actual backend without adding a public/private
-# reset endpoint or making application changes just for the tests.
+# Run inside history: it owns the connection to the database (password, TLS and key come from its secrets).
 RESET_HISTORY = """
-import os
-if os.environ.get('STORAGE_BACKEND', 'file') == 'redis':
-    import redis
-    redis.Redis(host=os.environ.get('REDIS_HOST', 'db')).delete('last')
-else:
-    from pathlib import Path
-    Path('/app/data/last.json').unlink(missing_ok=True)
+from redis_storage import _client
+_client.delete('last')
 """
 
 
@@ -53,10 +43,10 @@ class HttpClient:
     """Use real HTTP while retaining the exact Lab 4 test method calls."""
 
     def get(self, path):
-        return HttpResponse(requests.get(BASE_URL + path, timeout=5))
+        return HttpResponse(requests.get(BASE_URL + path, timeout=5, verify=CA_BUNDLE))
 
     def post(self, path, json):
-        return HttpResponse(requests.post(BASE_URL + path, json=json, timeout=5))
+        return HttpResponse(requests.post(BASE_URL + path, json=json, timeout=5, verify=CA_BUNDLE))
 
 
 @pytest.fixture()
@@ -71,8 +61,8 @@ def client():
         detail = getattr(exc, "stderr", "")
         raise RuntimeError(
             "The Compose application must be running before the HTTP tests. "
-            "Start it with 'docker compose up --build -d --wait' "
-            "(or -f compose.redis.yaml for Redis). " + str(detail)
+            "Create the secrets (sh scripts/make-secrets.sh) and start it with "
+            "'docker compose up --build -d --wait'. " + str(detail)
         ) from exc
     yield HttpClient()
 
@@ -202,3 +192,13 @@ def test_failed_operation_does_not_replace_last(client):
         "arguments": [2, 4],
         "result": 6,
     }
+
+
+def test_body_too_large(client):
+    response = requests.post(
+        BASE_URL + "/operations", data=b'{"type": "upper", "arguments": ["' + b"a" * 20_000 + b'"]}',
+        headers={"Content-Type": "application/json"}, timeout=5, verify=CA_BUNDLE,
+    )
+
+    assert response.status_code == 413
+    assert response.json()["error"] == "payload_too_large"

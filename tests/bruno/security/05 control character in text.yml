@@ -1,0 +1,28 @@
+info:
+  name: control character in text
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{calcUrl}}/operations"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: text
+    data: |-
+      {"type": "upper", "arguments": ["a\u0000b"]}
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "400"
+    - expression: res.body.error
+      operator: eq
+      value: "invalid_arguments"
+
+settings:
+  encodeUrl: true

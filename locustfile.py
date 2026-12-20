@@ -8,6 +8,7 @@ class ApiUser(HttpUser):
     wait_time = between(0.1, 0.5)
 
     def on_start(self):
+        self.client.verify = "secrets/ca-bundle.pem"   # HTTPS, with the certificate of the gateway
         self.client.post("/operations", json=ADD)
 
     @task(3)

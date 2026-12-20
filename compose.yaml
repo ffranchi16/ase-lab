@@ -1,0 +1,128 @@
+# The whole application, protected: HTTPS between the services, a database with password and TLS,
+# data encrypted before it is stored. First run once: sh scripts/make-secrets.sh
+x-health: &health                      # the same check for every Flask service, now over HTTPS
+  test: ["CMD", "python", "-c", "import ssl, urllib.request; urllib.request.urlopen('https://localhost:5005/health', timeout=2, context=ssl.create_default_context(cafile='/run/secrets/ca'))"]
+  interval: 5s
+  timeout: 3s
+  retries: 10
+  start_period: 5s
+
+services:
+  gateway:
+    build: ./gateway
+    ports:
+      - "127.0.0.1:5005:5005"
+    environment:
+      CALC_URL: https://calc:5005
+      STRING_URL: https://string:5005
+      HISTORY_URL: https://history:5005
+    secrets:
+      - ca
+      - {source: gateway_cert, target: cert}
+      - {source: gateway_key, target: key}
+    depends_on:
+      calc:
+        condition: service_healthy
+      string:
+        condition: service_healthy
+      history:
+        condition: service_healthy
+    healthcheck: *health
+
+  calc:
+    build: ./calc
+    environment:
+      HISTORY_URL: https://history:5005
+    secrets:
+      - ca
+      - {source: calc_cert, target: cert}
+      - {source: calc_key, target: key}
+    depends_on:
+      history:
+        condition: service_healthy
+    healthcheck: *health
+
+  string:
+    build: ./string
+    environment:
+      HISTORY_URL: https://history:5005
+    secrets:
+      - ca
+      - {source: string_cert, target: cert}
+      - {source: string_key, target: key}
+    depends_on:
+      history:
+        condition: service_healthy
+    healthcheck: *health
+
+  history:
+    build: ./history
+    environment:
+      STORAGE_BACKEND: redis
+      REDIS_HOST: db
+    secrets:
+      - ca
+      - {source: history_cert, target: cert}
+      - {source: history_key, target: key}
+      - redis_password
+      - data_key
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck: *health
+
+  db:
+    image: redis:7-alpine
+    # plain port off (--port 0), TLS on, password required. AOF keeps the writes after a quick shutdown.
+    command:
+      - sh
+      - -c
+      - >-
+        exec redis-server --appendonly yes --port 0 --tls-port 6379
+        --tls-cert-file /run/secrets/cert --tls-key-file /run/secrets/key
+        --tls-ca-cert-file /run/secrets/ca --tls-auth-clients no
+        --requirepass "$$(cat /run/secrets/redis_password)"
+    secrets:
+      - ca
+      - {source: db_cert, target: cert}
+      - {source: db_key, target: key}
+      - redis_password
+    volumes:
+      - db-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --tls --cacert /run/secrets/ca --no-auth-warning -a \"$$(cat /run/secrets/redis_password)\" ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+secrets:
+  ca:
+    file: ./secrets/ca-bundle.pem
+  gateway_cert:
+    file: ./secrets/gateway.crt
+  gateway_key:
+    file: ./secrets/gateway.key
+  calc_cert:
+    file: ./secrets/calc.crt
+  calc_key:
+    file: ./secrets/calc.key
+  string_cert:
+    file: ./secrets/string.crt
+  string_key:
+    file: ./secrets/string.key
+  history_cert:
+    file: ./secrets/history.crt
+  history_key:
+    file: ./secrets/history.key
+  db_cert:
+    file: ./secrets/db.crt
+  db_key:
+    file: ./secrets/db.key
+  redis_password:
+    file: ./secrets/redis_password
+  data_key:
+    file: ./secrets/data_key
+
+volumes:
+  db-data:

@@ -1,0 +1,28 @@
+info:
+  name: result out of range
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{calcUrl}}/operations"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: text
+    data: |-
+      {"type": "add", "arguments": [1e308, 1e308]}
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "400"
+    - expression: res.body.error
+      operator: eq
+      value: "invalid_arguments"
+
+settings:
+  encodeUrl: true

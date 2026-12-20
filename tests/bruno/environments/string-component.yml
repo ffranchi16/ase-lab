@@ -1,6 +1,6 @@
 name: string-component
 variables:
   - name: stringUrl
-    value: http://localhost:5003
+    value: https://localhost:5003
   - name: stubUrl
-    value: http://localhost:5004
+    value: https://localhost:5004

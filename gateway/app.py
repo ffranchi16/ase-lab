@@ -3,17 +3,21 @@
 Notice that it deliberately does NOT call history to save a result.
 calc and string do so directly after executing a successful operation.
 """
+import math
 import os
 
 import requests
 from flask import Flask, jsonify, request
+from secure import harden, is_clean_text
 
 app = Flask(__name__)
+harden(app)
 
-CALC_URL = os.environ.get("CALC_URL", "http://calc:5005").rstrip("/")
-STRING_URL = os.environ.get("STRING_URL", "http://string:5005").rstrip("/")
-HISTORY_URL = os.environ.get("HISTORY_URL", "http://history:5005").rstrip("/")
+CALC_URL = os.environ.get("CALC_URL", "https://calc:5005").rstrip("/")
+STRING_URL = os.environ.get("STRING_URL", "https://string:5005").rstrip("/")
+HISTORY_URL = os.environ.get("HISTORY_URL", "https://history:5005").rstrip("/")
 REQUEST_TIMEOUT = 3
+CA_BUNDLE = os.environ.get("CA_BUNDLE", "/run/secrets/ca")  # who we trust: the certificates of the other services
 
 
 def error(code, message, status=400):
@@ -40,6 +44,15 @@ def require_arguments(body, expected_count):
     return arguments
 
 
+def result_in_range(operation_type, arguments):
+    """add/div of finite numbers can still overflow (1e308 + 1e308): reject it here, before calc."""
+    try:
+        value = arguments[0] + arguments[1] if operation_type == "add" else arguments[0] / arguments[1]
+    except OverflowError:
+        return False
+    return math.isfinite(value)
+
+
 def validate_public_request(body):
     """Exact Lab 4 validation order and public error codes/messages."""
     operation_type = body.get("type")
@@ -51,19 +64,23 @@ def validate_public_request(body):
             arguments = require_arguments(body, 2)
             if not all(is_number(value) for value in arguments):
                 raise ValueError("add requires two numeric arguments")
+            if not result_in_range("add", arguments):
+                raise ValueError("the result is out of range")
         elif operation_type == "div":
             arguments = require_arguments(body, 2)
             if not all(is_number(value) for value in arguments):
                 raise ValueError("div requires two numeric arguments")
             if arguments[1] == 0:
                 return None, None, ("division_by_zero", "The divisor cannot be zero")
+            if not result_in_range("div", arguments):
+                raise ValueError("the result is out of range")
         elif operation_type == "upper":
             arguments = require_arguments(body, 1)
-            if not isinstance(arguments[0], str):
+            if not is_clean_text(arguments[0]):
                 raise ValueError("upper requires one string argument")
         elif operation_type == "concat":
             arguments = require_arguments(body, 2)
-            if not all(isinstance(value, str) for value in arguments):
+            if not all(is_clean_text(value) for value in arguments):
                 raise ValueError("concat requires two string arguments")
         else:
             return None, None, (
@@ -96,7 +113,7 @@ def downstream_failure(response):
 
 def forward(method, url, **kwargs):
     try:
-        res = requests.request(method, url, timeout=REQUEST_TIMEOUT, **kwargs)
+        res = requests.request(method, url, timeout=REQUEST_TIMEOUT, verify=CA_BUNDLE, **kwargs)
         if res.status_code >= 400:
             app.logger.warning("Upstream status %s from %s", res.status_code, url)
             return None, downstream_failure(res)
@@ -144,7 +161,9 @@ def create_operation():
 @app.get("/operations/last")
 def get_last_operation():
     try:
-        res = requests.get(f"{HISTORY_URL}/operations/last", timeout=REQUEST_TIMEOUT)
+        res = requests.get(
+            f"{HISTORY_URL}/operations/last", timeout=REQUEST_TIMEOUT, verify=CA_BUNDLE
+        )
         if res.status_code == 404:
             return error(
                 "no_previous_operation",

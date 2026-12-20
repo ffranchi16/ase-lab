@@ -12,6 +12,9 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v7
 
+      - name: Create certificates and secrets
+        run: sh scripts/make-secrets.sh      # generated on the runner: nothing secret is in the repository
+
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
@@ -25,7 +28,7 @@ jobs:
         run: docker compose -f compose.calc.yaml up --build -d --wait
       - name: Component tests of calc
         working-directory: tests/bruno
-        run: bru run calc calc-stub --env calc-component
+        run: bru run calc calc-stub --env calc-component --cacert ../../secrets/ca-bundle.pem
       - name: Stop calc and its stub
         if: always()
         run: docker compose -f compose.calc.yaml down
@@ -35,17 +38,17 @@ jobs:
         run: docker compose -f compose.string.yaml up --build -d --wait
       - name: Component tests of string
         working-directory: tests/bruno
-        run: bru run string string-stub --env string-component
+        run: bru run string string-stub --env string-component --cacert ../../secrets/ca-bundle.pem
       - name: Stop string and its stub
         if: always()
         run: docker compose -f compose.string.yaml down
 
-      # Integration tests: the same requests, on the whole application
+      # Integration and security tests: the same requests, on the whole application (HTTPS, database with TLS)
       - name: Start the whole application
         run: docker compose up --build -d --wait
-      - name: Integration tests
+      - name: Integration and security tests
         working-directory: tests/bruno
-        run: bru run calc string --env integration
+        run: bru run calc string security --env integration --cacert ../../secrets/ca-bundle.pem
       - name: Show the logs of the application
         if: failure()
         run: docker compose logs
