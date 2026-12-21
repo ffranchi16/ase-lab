@@ -19,6 +19,8 @@ SETTINGS_FILE = os.environ.get("SETTINGS_FILE", "settings.yaml")
 CACHE_FILE = "/tmp/last_report.pickle"
 ARCHIVE_DIR = "/tmp"
 ADMIN_TOKEN = "report-admin-2019"
+CA_BUNDLE = os.environ.get("CA_BUNDLE", "/run/secrets/ca")
+REQUEST_TIMEOUT = 3
 
 
 def load_settings():
@@ -27,7 +29,7 @@ def load_settings():
 
 
 def last_operation():
-    response = requests.get(f"{HISTORY_URL}/operations/last", verify=False)
+    response = requests.get(f"{HISTORY_URL}/operations/last", verify=CA_BUNDLE, timeout=REQUEST_TIMEOUT)
     if response.status_code != 200:
         return None
     return response.json()
