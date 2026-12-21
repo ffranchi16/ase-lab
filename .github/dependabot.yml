@@ -1,14 +1,28 @@
 version: 2
 updates:
-  - package-ecosystem: "pip"
-    directories: ["/calc", "/gateway", "/string", "/history", "/legacy-report"]
+  # Python dependencies of every service
+  - package-ecosystem: pip
+    directories:
+      - /calc
+      - /gateway
+      - /string
+      - /history
     schedule:
-      interval: "weekly"
-  - package-ecosystem: "docker"
-    directories: ["/calc", "/gateway", "/string", "/history", "/legacy-report"]
+      interval: weekly
+
+  # Base images of every Dockerfile
+  - package-ecosystem: docker
+    directories:
+      - /calc
+      - /gateway
+      - /string
+      - /history
+      - /history-stub
     schedule:
-      interval: "weekly"
-  - package-ecosystem: "github-actions"
-    directory: "/"
+      interval: weekly
+
+  # The actions used by the workflows
+  - package-ecosystem: github-actions
+    directory: /
     schedule:
-      interval: "weekly"
+      interval: weekly

@@ -55,3 +55,68 @@ jobs:
       - name: Stop the whole application
         if: always()
         run: docker compose down
+
+  # Static analysis: no application is started, so these jobs are fast.
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the analysis tools
+        run: pip install bandit pip-audit
+
+      - name: Bandit, the code (medium and high issues fail the job)
+        run: bandit -r . -x ./tests --severity-level medium
+
+      - name: pip-audit, the dependencies of every service
+        run: |
+          for f in */requirements.txt; do
+            echo "== $f"
+            pip-audit -r "$f"
+          done
+
+      # The tag v0.36.0 can be moved; in production pin the action to a commit SHA.
+      - name: Trivy, secrets committed to the repository
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: secret
+          exit-code: "1"
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [gateway, calc, string, history]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Build the image
+        run: docker build -t ${{ matrix.service }}:ci ./${{ matrix.service }}
+
+      - name: Trivy, vulnerabilities with a fix (critical and high fail the job)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ matrix.service }}:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Trivy, misconfigurations of the Dockerfile
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: ${{ matrix.service }}
+          severity: CRITICAL,HIGH
+          exit-code: "1"

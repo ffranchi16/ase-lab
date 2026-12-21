@@ -27,6 +27,8 @@ openssl rand -hex 24 > "$OUT/redis_password"
 # 32 random bytes, base64 url-safe: the format of a Fernet key
 openssl rand -base64 32 | tr '+/' '-_' > "$OUT/data_key"
 
-# containers read these files through Docker secrets: the certificates are public, the rest is not
-chmod 644 "$OUT"/*.crt "$OUT/ca-bundle.pem"
+# The containers run as a non-root user (uid 10001) and read these files through Docker secrets,
+# so the files must be readable by that user. Acceptable on a development machine, because
+# secrets/ is ignored by git; in production a secret store sets owner and mode.
+chmod 644 "$OUT"/*
 echo "Created in ./$OUT: $(ls "$OUT" | wc -l) files"
