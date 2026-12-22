@@ -6,6 +6,9 @@ info:
 http:
   method: POST
   url: "{{stringUrl}}/operations"
+  headers:
+    - name: Authorization
+      value: "Bearer {{textToken}}"
   body:
     type: json
     data: |-

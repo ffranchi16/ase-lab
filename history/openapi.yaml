@@ -5,7 +5,7 @@ info:
   description: PRIVATE Compose-network API. Owns the last successful operation. The implementation
     uses a JSON file or optional Redis backend without changing this HTTP contract.
 servers:
-- url: http://history:5005
+- url: https://history:5005
   description: Private Docker Compose service name
 paths:
   /operations:

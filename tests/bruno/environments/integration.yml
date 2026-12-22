@@ -4,3 +4,12 @@ variables:
     value: https://localhost:5005
   - name: stringUrl
     value: https://localhost:5005
+  - name: gatewayUrl            # the login too goes through the gateway
+    value: https://localhost:5005
+  # the users created by scripts/seed-users.sh (development only)
+  - name: adaPassword
+    value: ada-test-password
+  - name: bobPassword
+    value: bob-test-password
+  - name: carlPassword
+    value: carl-test-password

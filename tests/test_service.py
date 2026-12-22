@@ -1,4 +1,4 @@
-"""Regression tests through the public Gateway, over HTTPS.
+"""Regression tests through the public Gateway, over HTTPS, now with a login.
 
 Start the stack first; no private endpoint is published. The fixture clears the stored
 operation through ``docker compose exec`` (not via a test-only HTTP endpoint), so every test is isolated.
@@ -6,7 +6,8 @@ WARNING: running these tests deletes the stored last operation of the chosen sta
 
     sh scripts/make-secrets.sh
     docker compose up --build -d --wait
-    python -m pip install pytest requests
+    sh scripts/seed-users.sh
+    python -m pip install pytest requests flask redis "PyJWT[crypto]"
     python -m pytest -q
 """
 import os
@@ -28,6 +29,15 @@ _client.delete('last')
 """
 
 
+def login(username, password):
+    """POST /token: the access token of the user."""
+    response = requests.post(
+        BASE_URL + "/token", json={"username": username, "password": password}, timeout=5, verify=CA_BUNDLE
+    )
+    response.raise_for_status()
+    return response.json()["access_token"]
+
+
 class HttpResponse:
     """Wrap a requests.Response with Flask's familiar get_json() method."""
 
@@ -40,17 +50,27 @@ class HttpResponse:
 
 
 class HttpClient:
-    """Use real HTTP while retaining the exact Lab 4 test method calls."""
+    """Use real HTTP while retaining the exact Lab 4 test method calls; every request carries the token (if any)."""
+
+    def __init__(self, token=None):
+        self.headers = {"Authorization": f"Bearer {token}"} if token else {}
 
     def get(self, path):
-        return HttpResponse(requests.get(BASE_URL + path, timeout=5, verify=CA_BUNDLE))
+        return HttpResponse(requests.get(BASE_URL + path, headers=self.headers, timeout=5, verify=CA_BUNDLE))
 
     def post(self, path, json):
-        return HttpResponse(requests.post(BASE_URL + path, json=json, timeout=5, verify=CA_BUNDLE))
+        return HttpResponse(
+            requests.post(BASE_URL + path, json=json, headers=self.headers, timeout=5, verify=CA_BUNDLE)
+        )
+
+
+@pytest.fixture(scope="session")
+def all_token():
+    return login("carl", os.environ.get("CARL_PASSWORD", "carl-test-password"))   # All_user: the original tests need both services
 
 
 @pytest.fixture()
-def client():
+def client(all_token):
     try:
         subprocess.run(
             ["docker", "compose", "-f", COMPOSE_FILE, "exec", "-T", "history",
@@ -64,7 +84,7 @@ def client():
             "Create the secrets (sh scripts/make-secrets.sh) and start it with "
             "'docker compose up --build -d --wait'. " + str(detail)
         ) from exc
-    yield HttpClient()
+    yield HttpClient(all_token)
 
 
 def test_add(client):
@@ -197,8 +217,45 @@ def test_failed_operation_does_not_replace_last(client):
 def test_body_too_large(client):
     response = requests.post(
         BASE_URL + "/operations", data=b'{"type": "upper", "arguments": ["' + b"a" * 20_000 + b'"]}',
-        headers={"Content-Type": "application/json"}, timeout=5, verify=CA_BUNDLE,
+        headers={"Content-Type": "application/json", **client.headers}, timeout=5, verify=CA_BUNDLE,
     )
 
     assert response.status_code == 413
     assert response.json()["error"] == "payload_too_large"
+
+
+# ---- Access control through the gateway: who may do what -------------------------------------------
+
+def test_operation_without_token_is_unauthorized():
+    response = HttpClient().post("/operations", json={"type": "add", "arguments": [1, 2]})
+
+    assert response.status_code == 401
+    assert response.get_json()["error"] == "unauthorized"
+
+
+def test_last_without_token_is_unauthorized():
+    assert HttpClient().get("/operations/last").status_code == 401
+
+
+def test_math_user_cannot_use_string_operations():
+    math = HttpClient(login("ada", os.environ.get("ADA_PASSWORD", "ada-test-password")))
+
+    assert math.post("/operations", json={"type": "add", "arguments": [1, 2]}).status_code == 200
+    forbidden = math.post("/operations", json={"type": "upper", "arguments": ["a"]})
+    assert forbidden.status_code == 403
+    assert forbidden.get_json()["error"] == "forbidden"
+
+
+def test_text_user_cannot_use_math_operations():
+    text = HttpClient(login("bob", os.environ.get("BOB_PASSWORD", "bob-test-password")))
+
+    assert text.post("/operations", json={"type": "upper", "arguments": ["a"]}).status_code == 200
+    assert text.post("/operations", json={"type": "add", "arguments": [1, 2]}).status_code == 403
+
+
+def test_wrong_password_and_unknown_user_look_the_same():
+    wrong = requests.post(BASE_URL + "/token", json={"username": "ada", "password": "not-her-password"}, timeout=5, verify=CA_BUNDLE)
+    unknown = requests.post(BASE_URL + "/token", json={"username": "nobody", "password": "not-her-password"}, timeout=5, verify=CA_BUNDLE)
+
+    assert wrong.status_code == unknown.status_code == 401
+    assert wrong.json() == unknown.json()

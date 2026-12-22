@@ -6,6 +6,9 @@ info:
 http:
   method: POST
   url: "{{calcUrl}}/operations"
+  headers:
+    - name: Authorization
+      value: "Bearer {{mathToken}}"
   body:
     type: json
     data: |-

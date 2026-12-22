@@ -1,5 +1,9 @@
 # The whole application, protected: HTTPS between the services, a database with password and TLS,
-# data encrypted before it is stored. First run once: sh scripts/make-secrets.sh
+# data encrypted before it is stored, and now who is calling: `auth` issues the tokens (the login goes through the gateway),
+# the others check them.
+# First run once: sh scripts/make-secrets.sh, then (after the start) sh scripts/seed-users.sh
+# Who checks the token: TOKEN_CHECK=local (default, each service with the public key) or TOKEN_CHECK=introspect (the services ask auth):
+#   TOKEN_CHECK=introspect docker compose up --build -d --wait
 x-health: &health                      # the same check for every Flask service, now over HTTPS
   test: ["CMD", "python", "-c", "import ssl, urllib.request; urllib.request.urlopen('https://localhost:5005/health', timeout=2, context=ssl.create_default_context(cafile='/run/secrets/ca'))"]
   interval: 5s
@@ -16,11 +20,16 @@ services:
       CALC_URL: https://calc:5005
       STRING_URL: https://string:5005
       HISTORY_URL: https://history:5005
+      AUTH_URL: https://auth:5005
+      TOKEN_CHECK: ${TOKEN_CHECK:-local}       # local: the service checks the token with the public key. introspect: it asks auth
     secrets:
       - ca
       - {source: gateway_cert, target: cert}
       - {source: gateway_key, target: key}
+      - jwt_public
     depends_on:
+      auth:
+        condition: service_healthy
       calc:
         condition: service_healthy
       string:
@@ -33,10 +42,13 @@ services:
     build: ./calc
     environment:
       HISTORY_URL: https://history:5005
+      AUTH_URL: https://auth:5005
+      TOKEN_CHECK: ${TOKEN_CHECK:-local}
     secrets:
       - ca
       - {source: calc_cert, target: cert}
       - {source: calc_key, target: key}
+      - jwt_public
     depends_on:
       history:
         condition: service_healthy
@@ -46,10 +58,13 @@ services:
     build: ./string
     environment:
       HISTORY_URL: https://history:5005
+      AUTH_URL: https://auth:5005
+      TOKEN_CHECK: ${TOKEN_CHECK:-local}
     secrets:
       - ca
       - {source: string_cert, target: cert}
       - {source: string_key, target: key}
+      - jwt_public
     depends_on:
       history:
         condition: service_healthy
@@ -70,6 +85,45 @@ services:
       db:
         condition: service_healthy
     healthcheck: *health
+
+  auth:
+    build: ./auth
+    # no ports: auth is not reachable from outside. The gateway is the only door, also for the login (POST /token)
+    secrets:
+      - ca
+      - {source: auth_cert, target: cert}
+      - {source: auth_key, target: key}
+      - jwt_private                  # only auth can sign tokens
+      - jwt_public                   # auth checks tokens too, when the services ask it (TOKEN_CHECK=introspect)
+      - auth_db_password
+    depends_on:
+      auth-db:
+        condition: service_healthy
+    healthcheck: *health
+
+  auth-db:                           # the users: a Redis of its own, with its own password and volume
+    image: redis:7-alpine
+    command:
+      - sh
+      - -c
+      - >-
+        exec redis-server --appendonly yes --port 0 --tls-port 6379
+        --tls-cert-file /run/secrets/cert --tls-key-file /run/secrets/key
+        --tls-ca-cert-file /run/secrets/ca --tls-auth-clients no
+        --requirepass "$$(cat /run/secrets/auth_db_password)"
+    secrets:
+      - ca
+      - {source: auth_db_cert, target: cert}
+      - {source: auth_db_key, target: key}
+      - auth_db_password
+    volumes:
+      - auth-db-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --tls --cacert /run/secrets/ca --no-auth-warning -a \"$$(cat /run/secrets/auth_db_password)\" ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
 
   db:
     image: redis:7-alpine
@@ -123,6 +177,21 @@ secrets:
     file: ./secrets/redis_password
   data_key:
     file: ./secrets/data_key
+  auth_cert:
+    file: ./secrets/auth.crt
+  auth_key:
+    file: ./secrets/auth.key
+  auth_db_cert:
+    file: ./secrets/auth-db.crt
+  auth_db_key:
+    file: ./secrets/auth-db.key
+  auth_db_password:
+    file: ./secrets/auth_db_password
+  jwt_private:
+    file: ./secrets/jwt_private.pem
+  jwt_public:
+    file: ./secrets/jwt_public.pem
 
 volumes:
   db-data:
+  auth-db-data:

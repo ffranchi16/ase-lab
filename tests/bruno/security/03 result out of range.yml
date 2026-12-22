@@ -7,6 +7,8 @@ http:
   method: POST
   url: "{{calcUrl}}/operations"
   headers:
+    - name: Authorization
+      value: "Bearer {{allToken}}"
     - name: Content-Type
       value: application/json
   body:

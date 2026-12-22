@@ -23,12 +23,14 @@ jobs:
       - name: Install the Bruno CLI
         run: npm install -g @usebruno/cli@4.3.0
 
-      # Component tests: calc alone, with the stub of history
+      # Component tests: calc alone, with the stub of history. No `auth` here: the tokens are signed by make-secrets.sh
       - name: Start calc and its stub
         run: docker compose -f compose.calc.yaml up --build -d --wait
       - name: Component tests of calc
         working-directory: tests/bruno
-        run: bru run calc calc-stub --env calc-component --cacert ../../secrets/ca-bundle.pem
+        run: >-
+          bru run calc calc-stub access --env calc-component --cacert ../../secrets/ca-bundle.pem
+          --env-var mathToken="$(cat ../../secrets/test_token_math)" --env-var textToken="$(cat ../../secrets/test_token_text)" --env-var expiredToken="$(cat ../../secrets/test_token_expired)"
       - name: Stop calc and its stub
         if: always()
         run: docker compose -f compose.calc.yaml down
@@ -38,23 +40,49 @@ jobs:
         run: docker compose -f compose.string.yaml up --build -d --wait
       - name: Component tests of string
         working-directory: tests/bruno
-        run: bru run string string-stub --env string-component --cacert ../../secrets/ca-bundle.pem
+        run: >-
+          bru run string string-stub --env string-component --cacert ../../secrets/ca-bundle.pem
+          --env-var mathToken="$(cat ../../secrets/test_token_math)" --env-var textToken="$(cat ../../secrets/test_token_text)" --env-var expiredToken="$(cat ../../secrets/test_token_expired)"
       - name: Stop string and its stub
         if: always()
         run: docker compose -f compose.string.yaml down
 
-      # Integration and security tests: the same requests, on the whole application (HTTPS, database with TLS)
+      # Integration, security and access tests: the same requests, on the whole application (HTTPS, databases with TLS, login)
       - name: Start the whole application
         run: docker compose up --build -d --wait
-      - name: Integration and security tests
+      - name: Create the test users
+        run: sh scripts/seed-users.sh
+      - name: Integration, security and access tests
         working-directory: tests/bruno
-        run: bru run calc string security --env integration --cacert ../../secrets/ca-bundle.pem
+        # `auth` goes first: it logs in the three users and keeps their tokens for the folders that follow
+        run: >-
+          bru run auth calc string security access --env integration --cacert ../../secrets/ca-bundle.pem
+          --env-var expiredToken="$(cat ../../secrets/test_token_expired)"
       - name: Show the logs of the application
         if: failure()
         run: docker compose logs
       - name: Stop the whole application
         if: always()
         run: docker compose down
+
+  # Unit tests of the access code (passwords, tokens, roles): no containers, they run in seconds.
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the dependencies of the tests
+        run: pip install pytest flask redis requests "PyJWT[crypto]"
+
+      - name: Unit tests
+        run: python -m pytest tests/unit -q
 
   # Static analysis: no application is started, so these jobs are fast.
   security:
@@ -83,6 +111,7 @@ jobs:
           done
 
       # The tag v0.36.0 can be moved; in production pin the action to a commit SHA.
+      # trivy-secret.yaml (in the root) allows the forged tokens of tests/bruno/access: made up on purpose, to be refused.
       - name: Trivy, secrets committed to the repository
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -97,7 +126,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [gateway, calc, string, history]
+        service: [gateway, calc, string, history, auth]
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7

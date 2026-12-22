@@ -1,4 +1,4 @@
-"""Public API Gateway: preserve Lab 4's HTTP contract, dispatch only.
+"""Public API Gateway: preserve Lab 4's HTTP contract, check who is calling, dispatch.
 
 Notice that it deliberately does NOT call history to save a result.
 calc and string do so directly after executing a successful operation.
@@ -7,7 +7,8 @@ import math
 import os
 
 import requests
-from flask import Flask, jsonify, request
+from access import authenticate, deny, has_role
+from flask import Flask, Response, jsonify, request
 from secure import harden, is_clean_text
 
 app = Flask(__name__)
@@ -16,8 +17,18 @@ harden(app)
 CALC_URL = os.environ.get("CALC_URL", "https://calc:5005").rstrip("/")
 STRING_URL = os.environ.get("STRING_URL", "https://string:5005").rstrip("/")
 HISTORY_URL = os.environ.get("HISTORY_URL", "https://history:5005").rstrip("/")
+AUTH_URL = os.environ.get("AUTH_URL", "https://auth:5005").rstrip("/")
 REQUEST_TIMEOUT = 3
 CA_BUNDLE = os.environ.get("CA_BUNDLE", "/run/secrets/ca")  # who we trust: the certificates of the other services
+
+# Who may do what: the policy, in one place.
+ROLES_FOR = {
+    "add": ("Math_user", "All_user"),
+    "div": ("Math_user", "All_user"),
+    "upper": ("Text_user", "All_user"),
+    "concat": ("Text_user", "All_user"),
+}
+ANY_ROLE = ("Math_user", "Text_user", "All_user")
 
 
 def error(code, message, status=400):
@@ -130,12 +141,37 @@ def forward(method, url, **kwargs):
         return None, error("upstream_error", "An internal service request failed", 502)
 
 
+@app.post("/token")
+def login():
+    """The login: the one route without a token (this is where a token is issued). auth is not published, the gateway is the door.
+
+    Status and body of auth are passed as they are: a wrong password stays 401 (forward() would turn it into a generic error).
+    The gateway sees the password while it passes: the body is never logged.
+    """
+    try:
+        res = requests.post(
+            f"{AUTH_URL}/token", data=request.get_data(), headers={"Content-Type": "application/json"},
+            timeout=REQUEST_TIMEOUT, verify=CA_BUNDLE,
+        )
+    except requests.RequestException:
+        app.logger.warning("Cannot reach auth")
+        return error("upstream_error", "Login is not available", 502)
+    return Response(res.content, res.status_code, content_type="application/json")
+
+
 @app.post("/operations")
 def create_operation():
+    claims, failure = authenticate()            # 1. who are you?  (401)
+    if failure is not None:
+        return failure
     try:
         body = require_json_body()
     except ValueError as exc:
         return error("invalid_request", str(exc))
+
+    allowed = ROLES_FOR.get(body.get("type")) if isinstance(body.get("type"), str) else None
+    if allowed is not None and not has_role(claims, allowed):      # 2. may you do this?  (403)
+        return deny(403, "forbidden", "Your role does not allow this operation")
 
     operation_type, arguments, invalid = validate_public_request(body)
     if invalid is not None:
@@ -145,6 +181,7 @@ def create_operation():
     data, failure = forward(
         "POST", f"{service_url}/operations",
         json={"type": operation_type, "arguments": arguments},
+        headers={"Authorization": request.headers["Authorization"]},   # calc and string check the token again
     )
     if failure is not None:
         return failure
@@ -160,6 +197,11 @@ def create_operation():
 
 @app.get("/operations/last")
 def get_last_operation():
+    claims, failure = authenticate()
+    if failure is not None:
+        return failure
+    if not has_role(claims, ANY_ROLE):
+        return deny(403, "forbidden", "Your role does not allow this operation")
     try:
         res = requests.get(
             f"{HISTORY_URL}/operations/last", timeout=REQUEST_TIMEOUT, verify=CA_BUNDLE

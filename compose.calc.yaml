@@ -21,6 +21,7 @@ services:
       - ca
       - {source: calc_cert, target: cert}
       - {source: calc_key, target: key}
+      - jwt_public
     depends_on:
       history:
         condition: service_healthy
@@ -39,6 +40,8 @@ services:
 secrets:
   ca:
     file: ./secrets/ca-bundle.pem
+  jwt_public:
+    file: ./secrets/jwt_public.pem
   calc_cert:
     file: ./secrets/calc.crt
   calc_key:

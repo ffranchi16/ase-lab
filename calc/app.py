@@ -3,6 +3,7 @@ import math
 import os
 
 import requests
+from access import requires
 from flask import Flask, jsonify, request
 from operations import add, divide
 from secure import harden
@@ -38,6 +39,7 @@ def notify_history(record):
 
 
 @app.post("/operations")
+@requires("Math_user", "All_user")
 def execute():
     body = request.get_json(silent=True)
     if not isinstance(body, dict):

@@ -2,10 +2,10 @@ openapi: 3.1.0
 info:
   title: ASE calc Internal API
   version: 1.0.0
-  description: PRIVATE Compose-network API. calc executes only its operation types. On success it
-    sends the operation result to history BEFORE responding 200. It never accesses persistence directly.
+  description: PRIVATE Compose-network API. calc executes only its operation types. On success it sends
+    the operation result to history BEFORE responding 200. It never accesses persistence directly.
 servers:
-- url: http://calc:5005
+- url: https://calc:5005
   description: Private Docker Compose service name
 paths:
   /operations:
@@ -56,6 +56,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /health:
     get:
       summary: Liveness check (does not assert dependency readiness)
@@ -75,6 +79,7 @@ paths:
                     type: string
               example:
                 status: ok
+      security: []
 components:
   schemas:
     AddRequest:
@@ -133,3 +138,21 @@ components:
           type: string
         message:
           type: string
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token issued by POST /token of the auth service (RS256, 5 minutes).
+  responses:
+    Unauthorized:
+      description: 'Missing, expired or invalid token (error: unauthorized)'
+      content: &id001
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: 'The token is valid but the role does not allow this operation (error: forbidden)'
+      content: *id001
+security:
+- bearerAuth: []

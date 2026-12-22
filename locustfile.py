@@ -1,3 +1,5 @@
+import os
+
 from locust import HttpUser, between, task
 
 ADD = {"type": "add", "arguments": [2, 3]}
@@ -9,6 +11,12 @@ class ApiUser(HttpUser):
 
     def on_start(self):
         self.client.verify = "secrets/ca-bundle.pem"   # HTTPS, with the certificate of the gateway
+        # Log in once: the token is valid for five minutes and every request reuses it (logging in is slow on purpose).
+        login = self.client.post(
+            "/token", name="/token",
+            json={"username": "carl", "password": os.environ.get("CARL_PASSWORD", "carl-test-password")},
+        )
+        self.client.headers["Authorization"] = f"Bearer {login.json()['access_token']}"
         self.client.post("/operations", json=ADD)
 
     @task(3)

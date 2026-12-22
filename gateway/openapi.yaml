@@ -2,16 +2,72 @@ openapi: 3.1.0
 info:
   title: ASE Operations API
   version: 1.0.0
-  description: Public Lab 4 operations contract, preserved by the API Gateway. The gateway forwards
-    operations to calc/string and reads history. Downstream failures are reported as 502 or 504.
+  description: Public Lab 4 operations contract, preserved by the API Gateway. The gateway forwards operations
+    to calc/string and reads history. Downstream failures are reported as 502 or 504.
 servers:
-- url: http://localhost:5005
+- url: https://localhost:5005
 paths:
+  /token:
+    post:
+      summary: Log in (passed to the auth service)
+      description: The one public route that needs no token. The body goes to auth as it is, and the status and the
+        body of auth come back as they are (so a wrong password is 401, not a generic error). Never logged.
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - username
+              - password
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+              additionalProperties: false
+      responses:
+        '200':
+          description: Credentials are right
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token:
+                    type: string
+                  token_type:
+                    type: string
+                    const: Bearer
+                  expires_in:
+                    type: integer
+                    example: 300
+        '400':
+          description: Malformed request (error invalid_request)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Wrong username or password; the same answer for an unknown user (error invalid_credentials)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: auth is not reachable (error upstream_error)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /operations:
     post:
       summary: Execute an operation
-      description: Executes one supported operation. Only successful operations replace the value
-        returned by GET /operations/last.
+      description: Executes one supported operation. Only successful operations replace the value returned
+        by GET /operations/last.
       operationId: executeOperation
       requestBody:
         required: true
@@ -70,6 +126,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /operations/last:
     get:
       summary: Retrieve the last successful operation
@@ -102,6 +162,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /health:
     get:
       summary: Gateway liveness check
@@ -119,6 +183,7 @@ paths:
                     const: ok
               example:
                 status: ok
+      security: []
 components:
   schemas:
     OperationRequest:
@@ -143,8 +208,8 @@ components:
             oneOf:
             - type: number
             - type: string
-          description: add and div require two numbers; upper requires one string; concat requires
-            two strings.
+          description: add and div require two numbers; upper requires one string; concat requires two
+            strings.
     OperationResult:
       type: object
       additionalProperties: false
@@ -181,3 +246,21 @@ components:
           type: string
         message:
           type: string
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token issued by POST /token of the auth service (RS256, 5 minutes).
+  responses:
+    Unauthorized:
+      description: 'Missing, expired or invalid token (error: unauthorized)'
+      content: &id001
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: 'The token is valid but the role does not allow this operation (error: forbidden)'
+      content: *id001
+security:
+- bearerAuth: []

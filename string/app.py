@@ -2,6 +2,7 @@
 import os
 
 import requests
+from access import requires
 from flask import Flask, jsonify, request
 from operations import concat, upper
 from secure import harden, is_clean_text
@@ -33,6 +34,7 @@ def notify_history(record):
 
 
 @app.post("/operations")
+@requires("Text_user", "All_user")
 def execute():
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
